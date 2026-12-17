@@ -2,6 +2,7 @@
   "navigationBarTitleText": "带上圣诞帽",
   "navigationStyle": "custom",
   "usingComponents": {
+    "photo-cropper": "/components/photo-cropper/index",
     "cloud-tip-modal": "/components/cloudTipModal/index"
   }
 }

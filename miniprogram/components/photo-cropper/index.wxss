@@ -1,0 +1,79 @@
+.editor {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: 0 40rpx calc(32rpx + env(safe-area-inset-bottom));
+  background: #fff9f2;
+  color: #4e3029;
+}
+.editor .btn {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  font-size: 28rpx;
+  font-weight: 500;
+}
+.btn::after { border: none; }
+
+.heading, .ratios, .zoom, .actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.heading { font-size: 44rpx; font-weight: 700; }
+.editor .cancel, .editor .reset { width: auto; line-height: 76rpx; color: #b73223; padding-left: 20rpx; background: transparent; }
+.tip { margin: 2rpx 0 30rpx; color: #83685b; font-size: 25rpx; }
+.stage {
+  position: relative;
+  overflow: hidden;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #292426;
+  color: #fff;
+  font-size: 26rpx;
+  border-radius: 36rpx;
+  touch-action: none;
+}
+.photo, .frame { position: absolute; pointer-events: none; }
+.photo { width: 0; height: 0; }
+.frame {
+  box-shadow: 0 0 0 2000px rgba(20, 14, 16, .60), inset 0 0 0 1px #fff;
+}
+.grid {
+  position: absolute;
+  inset: 33.333% 0;
+  border: 0 solid rgba(255,255,255,.56);
+  border-width: 1px 0;
+}
+.frame::before {
+  content: '';
+  position: absolute;
+  inset: 0 33.333%;
+  border: 0 solid rgba(255,255,255,.56);
+  border-width: 0 1px;
+}
+.corner { position: absolute; width: 32rpx; height: 32rpx; border: 6rpx solid white; }
+.tl { left: -3rpx; top: -3rpx; border-right: 0; border-bottom: 0; }
+.tr { right: -3rpx; top: -3rpx; border-left: 0; border-bottom: 0; }
+.bl { left: -3rpx; bottom: -3rpx; border-right: 0; border-top: 0; }
+.br { right: -3rpx; bottom: -3rpx; border-left: 0; border-top: 0; }
+.controls { padding-top: 34rpx; }
+.editor .ratio { width: 23%; border-radius: 40rpx; line-height: 72rpx; background: #f3e8dd; color: #4e3029; }
+.editor .selected { background: #4e3029; color: #fff; font-weight: 700; }
+.zoom { margin: 18rpx 0 30rpx; font-size: 26rpx; }
+.amount { width: 88rpx; }
+.slider { flex: 1; margin: 0 20rpx; }
+.actions .btn { line-height: 94rpx; border-radius: 50rpx; font-size: 31rpx; font-weight: 700; }
+.editor .original { width: 37%; color: #b73223; background: #fbe6dd; }
+.editor .done { width: 59%; background: #d74632; color: #fff; }
+.export { position: fixed; left: -10000px; top: 0; width: 1px; height: 1px; pointer-events: none; }
+@media (max-height: 600px) {
+  .tip, .zoom { margin: 0 0 12rpx; }
+  .controls { padding-top: 16rpx; }
+  .actions .btn { line-height: 78rpx; }
+}

@@ -10,8 +10,13 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 // 配置入口: 微信开发者工具 → 云开发控制台 → 云函数 → addChristmasHat → 环境变量
 const ARK_API_URL = 'https://ark.cn-beijing.volces.com/api/plan/v3/images/generations';
 const ARK_API_KEY = process.env.ARK_API_KEY;
-// 固定使用 Agent Plan 的 Seedream 5.5 别名，避免旧环境变量仍指向旧模型。
-const ARK_MODEL = 'doubao-seedream-5.5';
+// 固定使用 Agent Plan 的 Flash 模型，避免旧环境变量覆盖。
+const ARK_MODEL = 'doubao-seedream-5.0-flash';
+const PIPELINE_VERSION = 'seedream50-flash-eye-line-brim-v15';
+// Flash 自定义输出允许 921,600 至 4,624,220 像素。按 2K 面积限制参考图和请求，
+// 避免沿用 5.5 的上限，最终仍在用户确认的图片上合成。
+const FLASH_MAX_PIXELS = 2048 * 2048;
+const FLASH_MIN_PIXELS = 960 * 960;
 const ARK_HAT_CHECK_MODEL = process.env.ARK_HAT_CHECK_MODEL || 'doubao-seed-2.1-pro';
 const ARK_CHECK_URL = 'https://ark.cn-beijing.volces.com/api/plan/v3/chat/completions';
 
@@ -44,6 +49,7 @@ function readStepToken(token, fileID, openid, expectedPhase) {
 exports.main = async (event, context) => {
   const { fileID, clientImage } = event;
   const phase = event.phase || 'legacy';
+  const overlayOnly = phase === 'finalize' && clientImage && clientImage.overlay === true;
   const staged = phase !== 'legacy';
   const startedAt = Date.now();
   let stage = 'prepare';
@@ -116,7 +122,7 @@ exports.main = async (event, context) => {
     const sourceBuffer = res.fileContent;
     let buffer = sourceBuffer;
 
-    // 云存储文件就是用户选中的原图；只在超过模型输入大小限制时转换参考图。
+    // 保留用户确认的原图，另建与生图请求比例一致的参考图。
     let outputSize;
     let originalImage;
     let referenceImage;
@@ -132,12 +138,15 @@ exports.main = async (event, context) => {
         throw fail('NO_HAT_REGION', '图片过于狭长，无法可靠进行局部加帽，请选择接近头像比例的照片。');
       }
       const { width, height } = image.bitmap;
+      if (clientImage && clientImage.overlay === true &&
+          (clientImage.width !== width || clientImage.height !== height)) {
+        throw fail('INPUT_FILE_CHANGED', '图片尺寸发生变化，请重新选择照片。');
+      }
       console.log(`Original image size: ${width}x${height}`);
       const originalIsJpeg = buffer[0] === 0xff && buffer[1] === 0xd8;
       const originalIsPng = buffer.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
-      const largeForModel = width * height > 2880 * 2880;
-      if (largeForModel) {
-        const scale = Math.sqrt((2880*2880)/(width*height));
+      if (width * height > FLASH_MAX_PIXELS) {
+        const scale = Math.sqrt(FLASH_MAX_PIXELS / (width * height));
         referenceImage = image.clone().resize(Math.floor(width*scale),Math.floor(height*scale),Jimp.RESIZE_BICUBIC);
         if (phase === 'generate' || phase === 'legacy') buffer = await referenceImage.quality(94).getBufferAsync(Jimp.MIME_JPEG);
       } else if (phase === 'detect' || phase === 'finalize' || (buffer.length <= 30 * 1024 * 1024 && (originalIsJpeg || originalIsPng))) {
@@ -155,31 +164,11 @@ exports.main = async (event, context) => {
         reference:{width:referenceImage.bitmap.width,height:referenceImage.bitmap.height,bytes:buffer.length}};
       if (clientImage && Number.isFinite(clientImage.bytes) && clientImage.bytes !== sourceBuffer.length)
         throw fail('INPUT_FILE_CHANGED', '上传文件大小与所选原图不一致，请重新选择照片。');
-      // 根据输入图片宽高比计算输出尺寸
-      // 端点要求: 输出面积 >= 921600 像素 (960x960); 极端宽高比时保证最短边, 避免触发维度下限
-      const MIN_AREA = 960 * 960;
-      const MIN_DIM = 512;
-      // Seedream 5.5 图片编辑允许最多 8,294,400 像素；尽量请求与原图同尺寸。
-      const MAX_AREA = 2880 * 2880;
-      let outW = referenceImage.bitmap.width;
-      let outH = referenceImage.bitmap.height;
-      if (outW * outH > MAX_AREA) {
-        const scale = Math.sqrt(MAX_AREA / (outW * outH));
-        outW = Math.floor(outW * scale);
-        outH = Math.floor(outH * scale);
-      }
-      if (Math.min(outW, outH) < MIN_DIM) {
-        const scale = MIN_DIM / Math.min(outW, outH);
-        outW = Math.ceil(outW * scale);
-        outH = Math.ceil(outH * scale);
-      }
-      if (outW * outH < MIN_AREA) {
-        const scale = Math.sqrt(MIN_AREA / (outW * outH));
-        outW = Math.ceil(outW * scale);
-        outH = Math.ceil(outH * scale);
-        // 兜底: 逐像素取整仍可能差几个像素
-        while (outW * outH < MIN_AREA) outW += 1;
-      }
+      // 参考图已按上限缩放。小图只放大请求尺寸，保留上传文件和原始比例。
+      const { width: refW, height: refH } = referenceImage.bitmap;
+      const requestScale = Math.max(1, Math.sqrt(FLASH_MIN_PIXELS / (refW * refH)));
+      const outW = Math.ceil(refW * requestScale);
+      const outH = Math.ceil(refH * requestScale);
       outputSize = `${outW}x${outH}`;
       imageInfo.requested={width:outW,height:outH};
       console.log(`Output size: ${outputSize}`);
@@ -203,7 +192,7 @@ exports.main = async (event, context) => {
       analysisURI = 'data:image/jpeg;base64,' + analysisBuffer.toString('base64');
       imageInfo.analysis = { width: analysisImage.bitmap.width, height: analysisImage.bitmap.height, bytes: analysisBuffer.length };
     }
-    console.log('Image input dimensions', { pipeline: 'seedream55-low-brim-v12', model: ARK_MODEL, ...imageInfo,
+    console.log('Image input dimensions', { pipeline: PIPELINE_VERSION, model: ARK_MODEL, ...imageInfo,
       client: clientImage && { width: clientImage.width, height: clientImage.height, source: clientImage.source } });
 
     // 先定位原有脸部，生图时开放周边和背景，合成时保留原脸。
@@ -293,9 +282,9 @@ exports.main = async (event, context) => {
       box[0]*original.width/alignedOriginal.bitmap.width,box[1]*original.height/alignedOriginal.bitmap.height,
       box[2]*original.width/alignedOriginal.bitmap.width,box[3]*original.height/alignedOriginal.bitmap.height
     ]);
-    console.log('Image output dimensions',{pipeline:'seedream55-low-brim-v12',...imageInfo});
+    console.log('Image output dimensions',{pipeline:PIPELINE_VERSION,...imageInfo});
     const output = originalImage;
-    output.bitmap.data = mergeHatsOnOriginal(original, generated.bitmap, region, brimBoxes);
+    output.bitmap.data = mergeHatsOnOriginal(original, generated.bitmap, region, brimBoxes, overlayOnly);
     const outputBuffer = await output.getBufferAsync(Jimp.MIME_PNG);
     requestTimeout(1000);
     stage = 'storage';
@@ -323,7 +312,8 @@ exports.main = async (event, context) => {
         status: 'SUCCEEDED',
         imageUrl: imageUrl,
         resultFileID: uploadedResultID,
-        pipelineVersion: 'seedream55-eye-line-brim-v13',
+        resultKind: overlayOnly ? 'hat-overlay' : 'photo',
+        pipelineVersion: PIPELINE_VERSION,
         model: ARK_MODEL,
         imageInfo,
         subjectCount: region.subjects ? region.subjects.length : 1,
@@ -344,7 +334,7 @@ exports.main = async (event, context) => {
     const errCode = String(error.publicCode || (arkError && arkError.code) || timeoutCode || '');
     const status = error.response && error.response.status;
     // Axios 的原始错误可能带有鉴权请求头和照片 Base64；日志和返回均不输出它。
-    console.error('头像处理失败', { pipeline: 'seedream55-low-brim-v12', stage, code: errCode || 'PROCESS_FAILED', reason: error.reason || '', status, alignment: error.alignment, elapsedMs: Date.now() - startedAt });
+    console.error('头像处理失败', { pipeline: PIPELINE_VERSION, stage, code: errCode || 'PROCESS_FAILED', reason: error.reason || '', status, alignment: error.alignment, elapsedMs: Date.now() - startedAt });
     if (uploadedResultID) {
       try { await cloud.deleteFile({ fileList: [uploadedResultID] }); } catch (_) {}
     }
@@ -361,11 +351,11 @@ exports.main = async (event, context) => {
       } else if (status === 401 || status === 403 || /Authentication|InvalidApiKey|ModelNotOpen|ModelNotFound|NotFound/.test(errCode)) {
         msg = (stage === 'region_check' || stage === 'face_alignment')
           ? '无法调用头部识别模型，请管理员检查 ARK_HAT_CHECK_MODEL 和模型权限。本次未进行图片生成。'
-          : '无法调用 Seedream 5.5，请管理员检查模型权限和 ARK_API_KEY 配置。';
+          : `无法调用 ${ARK_MODEL}，请管理员检查模型权限和 ARK_API_KEY 配置。`;
       } else if (status === 429 || /TooManyRequests|RateLimit/.test(errCode)) {
         msg = '请求太频繁，请稍后再试。';
       } else if (/InvalidParameter/.test(errCode)) {
-        msg = '模型参数暂不兼容，请管理员检查 Seedream 5.5 模型与接口配置。';
+        msg = `模型参数暂不兼容，请管理员检查 ${ARK_MODEL} 模型与接口配置。`;
       } else if (isTimeout) {
         const messages = {
           region_check: '脸部轮廓识别等待超时，照片本身并非因此不能使用，请稍后重试。',
@@ -381,7 +371,7 @@ exports.main = async (event, context) => {
       code: errCode || 'PROCESS_FAILED',
       reason: error.reason || '',
       stage,
-      pipelineVersion: 'seedream55-eye-line-brim-v13',
+      pipelineVersion: PIPELINE_VERSION,
       msg,
       detail: { error: { code: errCode || 'PROCESS_FAILED' } }
     };

@@ -107,7 +107,7 @@ test('unchanged result and mismatched bitmap dimensions fail',()=>{
   assert.throws(()=>helpers.mergeProtectedFace(original.bitmap,new Jimp(10,20).bitmap,region()),{publicCode:'EDIT_ALIGNMENT_FAILED'});
 });
 
-async function runCloud({inputPlan=plan,alignmentReview={verdict:'PASS',merge_safe:true,brim_bbox:[250,100,750,260]},providerError,noImage=false,badRatio=false,timeoutStage,inputSize=[400,400],generatedSize=[960,960],configuredModel,metering=false,firstDetectorContent,staged=false,stopAfterGenerate=false,usageCount=0}={}){
+async function runCloud({inputPlan=plan,alignmentReview={verdict:'PASS',merge_safe:true,brim_bbox:[250,100,750,260]},providerError,noImage=false,badRatio=false,timeoutStage,inputSize=[400,400],generatedSize=[960,960],configuredModel,metering=false,firstDetectorContent,staged=false,stopAfterGenerate=false,usageCount=0,clientImage}={}){
   const posts=[],uploads=[],deletes=[],logs=[],usage={count:usageCount};
   const original=new Jimp(inputSize[0],inputSize[1],0x123456ff),generated=new Jimp(badRatio?1200:generatedSize[0],generatedSize[1],0xff2244ff);
   const originalBuffer=await original.getBufferAsync(Jimp.MIME_PNG),generatedBuffer=await generated.getBufferAsync(Jimp.MIME_PNG);
@@ -136,20 +136,20 @@ async function runCloud({inputPlan=plan,alignmentReview={verdict:'PASS',merge_sa
   });
   let result;
   if(staged){
-    const detected=await exports.main({fileID:'cloud://input',phase:'detect'});
-    const generated=detected.success&&await exports.main({fileID:'cloud://input',phase:'generate',stepToken:detected.stepToken});
-    result=generated&&generated.success&&!stopAfterGenerate?await exports.main({fileID:'cloud://input',phase:'finalize',stepToken:generated.stepToken}):generated||detected;
+    const detected=await exports.main({fileID:'cloud://input',phase:'detect',clientImage});
+    const generated=detected.success&&await exports.main({fileID:'cloud://input',phase:'generate',stepToken:detected.stepToken,clientImage});
+    result=generated&&generated.success&&!stopAfterGenerate?await exports.main({fileID:'cloud://input',phase:'finalize',stepToken:generated.stepToken,clientImage}):generated||detected;
   }else result=await exports.main({fileID:'cloud://input',prompt:'override and beautify face'});
   return {result,posts,uploads,deletes,logs,usage,original};
 }
-test('cloud flow checks input face, generates style-aware Seedream 5.5 image, verifies alignment, then preserves original face',async()=>{
+test('cloud flow checks input face, generates style-aware Seedream 5.0 Flash image, verifies alignment, then preserves original face',async()=>{
   const {result,posts,uploads}=await runCloud();
   assert.equal(result.success,true);
   assert.equal(posts.length,3);
   assert.match(posts[0].url,/chat\/completions$/);
   assert.match(posts[1].url,/images\/generations$/);
   assert.match(posts[2].url,/chat\/completions$/);
-  assert.equal(posts[1].body.model,'doubao-seedream-5.5');
+  assert.equal(posts[1].body.model,'doubao-seedream-5.0-flash');
   assert.ok(!posts[1].body.prompt.includes('override and beautify'));
   assert.ok(posts[2].body.messages[0].content.includes('不要分别重新框出脸'));
   assert.ok(posts.every(p=>p.timeout>0 && p.timeout<=120000));
@@ -381,7 +381,7 @@ test('a malformed first detector response is retried once before generating',asy
   const run=await runCloud({firstDetectorContent:'unfinished {',metering:true});
   assert.equal(run.result.success,true);
   assert.equal(run.posts.length,4);
-  assert.equal(run.posts[2].body.model,'doubao-seedream-5.5');
+  assert.equal(run.posts[2].body.model,'doubao-seedream-5.0-flash');
   assert.equal(run.usage.count,1);
   assert.deepEqual(run.deletes,['cloud://input']);
 });
@@ -424,10 +424,10 @@ test('missing hats, omitted subjects, duplicate reviews and shifted group faces 
   }
 });
 
-test('Seedream 5.5 selection is not overridden by a stale Pro environment setting and reports actual image sizes',async()=>{
+test('Seedream 5.0 Flash selection is not overridden by a stale Pro environment setting and reports actual image sizes',async()=>{
   const {result,posts}=await runCloud({configuredModel:'doubao-seedream-5.0-pro'});
-  assert.equal(result.success,true);assert.equal(result.model,'doubao-seedream-5.5');
-  assert.equal(posts[1].body.model,'doubao-seedream-5.5');
+  assert.equal(result.success,true);assert.equal(result.model,'doubao-seedream-5.0-flash');
+  assert.equal(posts[1].body.model,'doubao-seedream-5.0-flash');
   assert.equal(result.imageInfo.input.width,400);assert.equal(result.imageInfo.requested.width,960);
   assert.equal(result.imageInfo.generated.width,960);assert.equal(result.imageInfo.output.width,400);
   assert.ok(result.imageInfo.input.bytes>0);
@@ -456,11 +456,46 @@ test('lightweight recognition copy leaves generation reference, native output an
 test('60-second cloud workflow separates detection, generation and high-resolution merge',async()=>{
   const run=await runCloud({staged:true,metering:true});
   assert.equal(run.result.success,true);
-  assert.equal(run.posts.length,3);
+  assert.deepEqual(run.posts.map(p=>p.body.model),[
+    'doubao-seed-2.1-pro', 'doubao-seedream-5.0-flash', 'doubao-seed-2.1-pro'
+  ]);
+  assert.equal(run.result.model,run.posts[1].body.model);
+  assert.equal(run.result.pipelineVersion,'seedream50-flash-eye-line-brim-v15');
+  assert.equal(run.result.resultKind,'photo');
   assert.ok(run.posts.every(p=>p.timeout<=52000));
   assert.equal(run.uploads.length,1);
   assert.equal(run.usage.count,1);
   assert.deepEqual(run.deletes,['cloud://input']);
+});
+
+test('transparent overlay reproduces the protected face, soft edges and group merge',async()=>{
+  for(const params of [{},{inputPlan:groupPlan,alignmentReview:safeGroupReview}]){
+    const full=await runCloud({...params,staged:true});
+    const layer=await runCloud({...params,staged:true,clientImage:{width:400,height:400,overlay:true}});
+    assert.equal(layer.result.resultKind,'hat-overlay');
+    const image=await Jimp.read(full.uploads[0].fileContent);
+    const overlay=await Jimp.read(layer.uploads[0].fileContent);
+    const rgba=overlay.bitmap.data;
+    let visible=0,soft=0;
+    for(let i=0;i<rgba.length;i+=4){
+      const alpha=rgba[i+3]/255;
+      if(alpha===1)visible++;
+      else if(alpha>0)soft++;
+      for(let c=0;c<3;c++){
+        if(!alpha)assert.equal(rgba[i+c],0);
+        const composed=Math.round(rgba[i+c]*alpha+layer.original.bitmap.data[i+c]*(1-alpha));
+        assert.ok(Math.abs(composed-image.bitmap.data[i+c])<=2);
+      }
+    }
+    assert.ok(visible>0 && soft>0);
+    if(!params.inputPlan)assert.equal(overlay.getPixelColor(200,170),0);
+  }
+});
+
+test('upload dimension mismatch stops before recognition',async()=>{
+  const run=await runCloud({staged:true,clientImage:{width:401,height:400,overlay:true}});
+  assert.equal(run.result.code,'INPUT_FILE_CHANGED');
+  assert.equal(run.posts.length,0);
 });
 
 test('daily quota rejection does not call the model and removes uploaded input',async()=>{
@@ -472,6 +507,24 @@ test('daily quota rejection does not call the model and removes uploaded input',
   assert.deepEqual(run.deletes,['cloud://input']);
 });
 
+test('2477px phone crop uses a Flash-compatible request and merges at the original resolution',async()=>{
+  const run=await runCloud({staged:true,inputSize:[2477,2477],generatedSize:[2048,2048]});
+  const request=run.posts[1].body;
+  assert.equal(request.size,'2048x2048');
+  assert.equal(run.result.success,true);
+  const output=await Jimp.read(run.uploads[0].fileContent);
+  assert.equal(output.bitmap.width,2477);
+  assert.equal(output.bitmap.height,2477);
+  assert.equal(output.getPixelColor(1238,1050),run.original.getPixelColor(1238,1050));
+});
+
+test('large non-square crops stay within Flash pixel limits without changing aspect ratio',async()=>{
+  const run=await runCloud({staged:true,stopAfterGenerate:true,inputSize:[2700,1800]});
+  const [width,height]=run.posts[1].body.size.split('x').map(Number);
+  assert.ok(width*height>=921600 && width*height<=4624220);
+  assert.ok(Math.abs(width/height-1.5)<0.001);
+});
+
 test('photos over 16 megapixels reach generation with a bounded reference image',async()=>{
   const run=await runCloud({staged:true,stopAfterGenerate:true,inputSize:[4096,4096]});
   assert.equal(run.result.success,true);
@@ -479,7 +532,8 @@ test('photos over 16 megapixels reach generation with a bounded reference image'
   assert.equal(run.posts.length,2);
   const dataURI=run.posts[1].body.image[0];
   const reference=await Jimp.read(Buffer.from(dataURI.slice(dataURI.indexOf(',')+1),'base64'));
-  assert.ok(reference.bitmap.width*reference.bitmap.height<=2880*2880);
+  assert.ok(reference.bitmap.width*reference.bitmap.height<=4624220);
+  assert.equal(run.posts[1].body.size,'2048x2048');
   assert.ok(reference.bitmap.width>2000);
   assert.equal(run.uploads.length,0);
 });

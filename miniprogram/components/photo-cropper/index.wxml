@@ -1,0 +1,33 @@
+<view class="editor" style="padding-top:{{top}}px;">
+  <view class="heading">
+    <text>裁剪照片</text>
+    <button class="btn cancel" bindtap="cancel" disabled="{{saving}}">取消</button>
+  </view>
+  <view class="tip">拖动照片或双指缩放，给头顶留点戴帽的空间</view>
+  <view class="stage" catchtouchstart="startDrag" catchtouchmove="moveDrag" catchtouchend="startDrag" catchtouchcancel="startDrag">
+    <image class="photo" style="{{photoStyle}}" src="{{source.path}}" mode="scaleToFill" bindload="onImageLoad" binderror="onImageError" />
+    <view wx:if="{{ready}}" class="frame" style="{{frameStyle}}">
+      <view class="grid"></view>
+      <view class="corner tl"></view><view class="corner tr"></view>
+      <view class="corner bl"></view><view class="corner br"></view>
+    </view>
+    <text wx:else>正在读取照片…</text>
+  </view>
+  <view class="controls">
+    <view class="ratios">
+      <button wx:for="{{ratios}}" wx:key="label" class="btn ratio {{ratio === item.value ? 'selected' : ''}}"
+        data-ratio="{{item.value}}" bindtap="resetCrop" disabled="{{!ready || saving}}">{{item.label}}</button>
+    </view>
+    <view class="zoom">
+      <text class="amount">{{zoom}}%</text>
+      <slider class="slider" min="100" max="400" value="{{zoom}}" block-size="19" activeColor="#D74632" backgroundColor="#E9DCD0"
+        disabled="{{!ready || saving}}" bindchanging="zoomCrop" bindchange="zoomCrop" aria-label="缩放照片"/>
+      <button class="btn reset" bindtap="resetCrop" disabled="{{!ready || saving}}">重置</button>
+    </view>
+    <view class="actions">
+      <button class="btn original" bindtap="useOriginal" disabled="{{!ready || saving}}">使用原图</button>
+      <button class="btn done" bindtap="finish" disabled="{{!ready || saving}}" loading="{{saving}}">{{saving ? '裁剪中…' : '确认裁剪'}}</button>
+    </view>
+  </view>
+  <canvas type="2d" id="crop-export" class="export"></canvas>
+</view>

@@ -1,8 +1,10 @@
 const manual = require('./manual-editor');
+const { normalizePhoto, prepareUpload, composePhoto } = require('./photo-processing');
 
 Page({
   data: {
     ...manual.data,
+    cropSource: null,
     resultPreviewOpen: false,
     selectedImage: '',
     selectedImageBytes: 0,
@@ -15,41 +17,36 @@ Page({
   ...manual.methods,
 
   chooseImage() {
-    if (this.data.loading || this._choosingImage) return;
+    if (this.data.loading || this.data.cropSource || this._choosingImage) return;
     this._choosingImage = true;
     wx.chooseMedia({
       count: 1,
       mediaType: ['image'],
       sourceType: ['album', 'camera'],
-      sizeType: ['original'], // 直接选择原图，预览与上传均使用此文件，不经过头像裁剪。
-      success: (res) => {
+      sizeType: ['original'],
+      success: async (res) => {
         const file = res.tempFiles && res.tempFiles[0];
         const tempFilePath = file && file.tempFilePath;
         if (!tempFilePath) {
           wx.showToast({ title: '未读取到照片，请重新选择', icon: 'none' });
           return;
         }
-        this._manualLastSource = null;
-        this.setData({
-          selectedImage: tempFilePath,
-          selectedImageBytes: Number.isFinite(file.size) ? file.size : 0,
-          imageSource: 'album',
-          resultImage: '',
-          resultPreviewOpen: false,
-          manualOpen: false,
-          contentRejectedOpen: false,
-          imgWidth: 0,
-          imgHeight: 0
-        });
-        wx.getImageInfo({
-          src: tempFilePath,
-          success: (info) => {
-            // 后返回的旧图片信息不能覆盖新选中的图片。
-            if (this.data.selectedImage !== tempFilePath) return;
-            this.setData({ imgWidth: info.width, imgHeight: info.height });
-            console.info('Selected original image', { width: info.width, height: info.height });
-          }
-        });
+        // 确认前保留上次的选图和手动编辑记录，取消时无需恢复。
+        this.setData({ loading: true });
+        wx.showLoading({ title: '读取照片中…', mask: true });
+        try {
+          const cropSource = await normalizePhoto(this, tempFilePath, file.size || 0);
+          this.setData({ cropSource });
+        } catch (error) {
+          wx.showModal({
+            title: '无法读取照片',
+            content: error.photoError ? error.message : '请尝试用相册导出 JPG 或 PNG 后重新选择。',
+            showCancel: false
+          });
+        } finally {
+          wx.hideLoading();
+          this.setData({ loading: false });
+        }
       },
       fail: (err) => {
         if (!/cancel/i.test(String(err.errMsg || ''))) {
@@ -59,9 +56,31 @@ Page({
       complete: () => { this._choosingImage = false; }
     });
   },
-  previewSelectedImage() {
-    if (!this.data.selectedImage || this.data.loading) return;
-    wx.previewImage({ urls: [this.data.selectedImage] });
+  recropImage() {
+    if (!this.data.loading && this._originalPhoto) {
+      this.setData({ cropSource: this._originalPhoto });
+    }
+  },
+
+  cancelCrop() {
+    this.setData({ cropSource: null });
+  },
+
+  confirmCrop({ detail }) {
+    this._originalPhoto = { ...this.data.cropSource, selection: detail.selection };
+    this._manualLastSource = null;
+    this._manualHistory = [];
+    this.setData({
+      cropSource: null,
+      selectedImage: detail.path,
+      selectedImageBytes: detail.size,
+      imageSource: detail.path === this._originalPhoto.path ? 'album' : 'crop',
+      imgWidth: detail.width,
+      imgHeight: detail.height,
+      resultImage: '',
+      resultPreviewOpen: false,
+      contentRejectedOpen: false
+    });
   },
 
   buildChristmasPrompt() {
@@ -82,56 +101,26 @@ Page({
   },
 
   async generateChristmasHat() {
-    if (!this.data.selectedImage || this.data.loading) return;
+    if (!this.data.selectedImage || this.data.loading || this.data.cropSource) return;
     this.setData({ loading: true });
 
-    // 生成耗时与图片大小/网络相关, 固定预估不准, 改为显示实际已用时间
     let loadingTimer = null;
-
     try {
-      wx.showLoading({ title: '上传图片中...' });
-      
-      // 预览可能仍有缓存，但临时文件已被清理。上传前重新解析并检查真实文件。
-      const sourceImage = this.data.selectedImage;
-      const input = await new Promise((resolve,reject)=>{
-        wx.getImageInfo({src:sourceImage,success:info=>{
-          // 优先上传选择器返回的原文件；只有该文件不可读时才用getImageInfo的解析路径。
-          const candidates=[sourceImage,info.path].filter((p,i,a)=>p&&a.indexOf(p)===i);
-          const attempt=index=>{
-            if(index>=candidates.length){reject({imageUnavailable:true});return;}
-            wx.getFileSystemManager().access({path:candidates[index],success:()=>resolve({filePath:candidates[index],width:info.width,height:info.height}),fail:()=>attempt(index+1)});
-          };attempt(0);
-        },fail:()=>reject({imageUnavailable:true})});
-      });
-      const filePath=input.filePath;
-      console.info('Generation input file',{width:input.width,height:input.height,bytes:this.data.selectedImageBytes||undefined,source:this.data.imageSource||'unknown'});
-      // 1. 上传图片到云存储
-      const sourceType = (sourceImage.match(/\.(jpe?g|png)(?:\?|$)/i) || [])[1];
-      const extension = sourceType && /^png$/i.test(sourceType) ? 'png' : 'jpg';
-      const cloudPath = `input_images/${Date.now()}-${Math.floor(Math.random() * 1000)}.${extension}`;
-      const uploadRes = await wx.cloud.uploadFile({
-        cloudPath: cloudPath,
-        filePath: filePath,
-      });
-      
-      const fileID = uploadRes.fileID;
-
-      // 2. 获取临时访问链接 (供 AI API 读取)
-      // const urlRes = await wx.cloud.getTempFileURL({
-      //   fileList: [fileID]
-      // });
-      // const tempFileURL = urlRes.fileList[0].tempFileURL;
-      
-      // console.log('Image uploaded to:', tempFileURL);
+      wx.showLoading({ title: '正在检查图片…', mask: true });
+      const input = await prepareUpload(this, this.data.selectedImage);
+      const { width, height, bytes, overlay } = input;
+      const clientImage = { width, height, bytes, overlay, source: this.data.imageSource };
+      console.info('Generation input file', clientImage);
+      wx.showLoading({ title: '上传图片中…', mask: true });
+      const cloudPath = `input_images/${Date.now()}-${Math.floor(Math.random() * 1000)}.${input.type}`;
+      const { fileID } = await wx.cloud.uploadFile({ cloudPath, filePath: input.filePath });
 
       // 云端单次调用最多 60 秒，分开完成定位、生成和合成。
       const startTime = Date.now();
-      wx.showLoading({ title: 'AI生成中 0s' });
       loadingTimer = setInterval(() => {
         wx.showLoading({ title: `AI生成中 ${Math.floor((Date.now() - startTime) / 1000)}s` });
       }, 1000);
 
-      const clientImage={width:input.width,height:input.height,bytes:this.data.selectedImageBytes||undefined,source:this.data.imageSource||'unknown'};
       const callStep = async (phase, stepToken) => {
         const response = await wx.cloud.callFunction({ name: 'addChristmasHat', data: { fileID, phase, stepToken, clientImage } });
         const stepResult = response.result || {};
@@ -154,16 +143,29 @@ Page({
       wx.showLoading({ title: '合成高清图…' });
       const result = await callStep('finalize', generated.stepToken);
       console.info('Generation result metadata',{pipelineVersion:result.pipelineVersion,model:result.model,imageInfo:result.imageInfo});
-      // 下载云存储的完整文件后再预览/保存，避免预览路径与实际下载路径不一致。
-      let resultImage=result.imageUrl;
-      if(result.resultFileID&&wx.cloud.downloadFile){
-        wx.showLoading({title:'正在读取完整图片…'});
-        try{const downloaded=await wx.cloud.downloadFile({fileID:result.resultFileID});if(downloaded.tempFilePath)resultImage=downloaded.tempFilePath;}
-        catch(_){console.warn('Full cloud image download unavailable; using original result URL');}
+      clearInterval(loadingTimer);
+      loadingTimer = null;
+      wx.showLoading({ title: '正在读取结果…', mask: true });
+      let resultImage = result.imageUrl;
+      if (result.resultFileID && wx.cloud.downloadFile) {
+        try {
+          const downloaded = await wx.cloud.downloadFile({ fileID: result.resultFileID });
+          if (downloaded.tempFilePath) resultImage = downloaded.tempFilePath;
+        } catch (_) { console.warn('云文件下载失败，尝试临时链接'); }
       }
-      this.setData({resultImage});
-      wx.getImageInfo({src:resultImage,success:info=>console.info('Preview file dimensions',{width:info.width,height:info.height})});
+      let reduced = false;
+      if (result.resultKind === 'hat-overlay') {
+        wx.showLoading({ title: '正在合成高清图…', mask: true });
+        const photo = await composePhoto(this, input, resultImage);
+        resultImage = photo.path;
+        reduced = photo.reduced;
+      } else if (input.overlay) {
+        // 兼容仍返回整图的旧云函数，不能把整图当成透明图层。
+        reduced = input.width < input.original.width || input.height < input.original.height;
+      }
+      this.setData({ resultImage });
       wx.hideLoading();
+      if (reduced) wx.showToast({ title: '已使用压缩尺寸生成', icon: 'none' });
 
     } catch (err) {
       wx.hideLoading();
@@ -176,6 +178,12 @@ Page({
           confirmText: '重新选图',
           cancelText: '取消',
           success: (res) => { if (res.confirm) this.chooseImage(); }
+        });
+      } else if (err.recrop) {
+        wx.showModal({
+          title: '请调整照片', content: err.message,
+          confirmText: '重新裁剪', cancelText: '取消',
+          success: res => { if (res.confirm) this.recropImage(); }
         });
       } else if (err.noHatRegion) {
         wx.showModal({
@@ -218,13 +226,18 @@ Page({
     wx.showToast({ title: '图片暂时无法加载，请稍后重试', icon: 'none' });
   },
   reset() {
+    this._originalPhoto = null;
     this._manualLastSource = null;
     this._manualHistory = [];
     this.setData({
       manualOpen: false,
       contentRejectedOpen: false,
-    resultPreviewOpen: false,
-    selectedImage: '',
+      resultPreviewOpen: false,
+      selectedImage: '',
+      selectedImageBytes: 0,
+      imageSource: '',
+      imgWidth: 0,
+      imgHeight: 0,
       prompt: '',
       resultImage: ''
     });

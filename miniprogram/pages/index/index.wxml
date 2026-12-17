@@ -1,16 +1,21 @@
-<view class="container" wx:if="{{!manualOpen}}">
+<canvas type="2d" id="photo-process" class="manual-export-canvas"></canvas>
+<photo-cropper wx:if="{{cropSource}}" source="{{cropSource}}" bind:cancel="cancelCrop" bind:confirm="confirmCrop" />
+<view class="container" wx:if="{{!manualOpen && !cropSource}}">
   <view class="stripes"></view>
 
   <view class="frame">
     <image class="frame-image" wx:if="{{resultImage}}" src="{{resultImage}}" mode="aspectFit" bindtap="previewResult"></image>
-    <image class="frame-image" wx:elif="{{selectedImage}}" src="{{selectedImage}}" mode="aspectFit"></image>
+    <image class="frame-image" wx:elif="{{selectedImage}}" src="{{selectedImage}}" mode="aspectFit" bindtap="recropImage"></image>
     <view class="frame-empty" wx:else>
       <view class="plus"></view>
       <text class="frame-hint">点击选择相册原图</text>
     </view>
     <button wx:if="{{!selectedImage && !resultImage}}" class="image-picker-overlay" bindtap="chooseImage" disabled="{{loading}}" aria-label="选择相册原图"></button>
   </view>
-  <button wx:if="{{!resultImage}}" class="album-picker-entry" bindtap="chooseImage" disabled="{{loading}}">使用相册照片</button>
+  <view wx:if="{{!resultImage}}" class="photo-actions">
+    <button class="album-picker-entry" bindtap="chooseImage" disabled="{{loading}}">{{selectedImage ? '重新选图' : '使用相册照片'}}</button>
+    <button wx:if="{{selectedImage}}" class="album-picker-entry" bindtap="recropImage" disabled="{{loading}}">重新裁剪</button>
+  </view>
 
 <button class="btn-main" hover-class="btn-main-hover" wx:if="{{resultImage}}" bindtap="saveImage">保存到相册</button>
   <button class="btn-main" hover-class="btn-main-hover" wx:else bindtap="generateChristmasHat" loading="{{loading}}" disabled="{{loading || !selectedImage}}">

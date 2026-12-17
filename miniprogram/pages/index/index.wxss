@@ -329,7 +329,9 @@ button.manual-entry {position:relative;margin:20rpx auto 0;padding:0 20rpx;width
 
 button.image-picker-overlay {position:absolute;inset:0;z-index:3;width:100%!important;height:100%;padding:0;margin:0;background:transparent;border-radius:inherit;font-size:0;}
 button.image-picker-overlay[disabled] {background:transparent;}
-button.album-picker-entry {position:relative;width:auto;margin:16rpx auto -20rpx;padding:0 22rpx;height:48rpx;line-height:48rpx;color:#D74632;font-size:25rpx;background:transparent;}
+.photo-actions {position:relative;display:flex;margin:16rpx auto -20rpx;border-radius:32rpx;background:#FFF9F2;}
+button.album-picker-entry {width:auto;margin:0;padding:0 26rpx;height:58rpx;line-height:58rpx;color:#B73223;font-size:26rpx;background:transparent;}
+.album-picker-entry + .album-picker-entry {border-left:2rpx solid #F3D7CB;border-radius:0;}
 
 .manual-layer-tabs {height:56rpx;white-space:nowrap;margin-bottom:14rpx;}
 button.manual-layer-tab {display:inline-block;width:auto;min-width:0;height:48rpx;line-height:48rpx;margin:0 12rpx 0 0;padding:0 22rpx;border-radius:24rpx;background:#F1E6DC;color:#927C72;font-size:23rpx;}

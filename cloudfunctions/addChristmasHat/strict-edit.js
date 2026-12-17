@@ -356,12 +356,12 @@ function protectionTopAt(x,region,width,height,y0,faceHeight) {
   return Math.max(y0+faceHeight*0.03,Math.min(y0+faceHeight*0.42,eyeY-faceHeight*0.08));
 }
 
-function mergeProtectedFace(original,generated,region,reuseGenerated=false) {
+function mergeProtectedFace(original,generated,region,reuseGenerated=false,opacity=null) {
   const {width,height}=original;
   if(generated.width!==width || generated.height!==height)throw fail('EDIT_ALIGNMENT_FAILED','生成图无法与原图对齐，本次未采用结果。');
   if(region.viewMode==='MULTI'){
     let data=reuseGenerated?generated.data:Buffer.from(generated.data);
-    for(const subject of region.subjects)if(subject.viewMode==='FACE')data=mergeProtectedFace(original,{...generated,data},subject,true);
+    for(const subject of region.subjects)if(subject.viewMode==='FACE')data=mergeProtectedFace(original,{...generated,data},subject,true,opacity);
     if(data.equals(original.data))throw fail('HAT_NOT_GENERATED','没有得到有效的圣诞编辑结果，请重试。');
     return data;
   }
@@ -395,6 +395,7 @@ function mergeProtectedFace(original,generated,region,reuseGenerated=false) {
        const topDistance=topFeather===0?1:Math.max(0,Math.min(1,(py-top)/topFeather));
        const topWeight=topDistance*topDistance*(3-2*topDistance);
        const originalWeight=humanFace?Math.min(edgeWeight,topWeight):edgeWeight;
+       if(opacity)opacity[offset/4]=Math.round(opacity[offset/4]*(1-originalWeight));
        if(originalWeight>=1)original.data.copy(data,offset,offset,offset+4);
       else {
         for(let c=0;c<4;c++)data[offset+c]=Math.round(original.data[offset+c]*originalWeight+generated.data[offset+c]*(1-originalWeight));
@@ -406,12 +407,14 @@ function mergeProtectedFace(original,generated,region,reuseGenerated=false) {
 }
 
 // 以原片为底，在头部周围使用宽羽化的椭圆蒙版，避免矩形边缘或截断绒球。
-function mergeHatsOnOriginal(original, generated, region, brimBoxes=[]) {
+function mergeHatsOnOriginal(original, generated, region, brimBoxes=[], overlayOnly=false) {
   const {width,height}=original;
   if(generated.width!==width || generated.height!==height)
     throw fail('EDIT_ALIGNMENT_FAILED','生成图无法与原图对齐，本次未采用结果。');
   const subjects=region.viewMode==='MULTI'?region.subjects:[region];
   const output=Buffer.from(original.data);
+  // 额外记录最终生成图的权重。保留原有合成和无变化检查，旧客户端仍收到完整图片。
+  const opacity=overlayOnly?new Uint8Array(width*height):null;
   for(let subjectIndex=0;subjectIndex<subjects.length;subjectIndex++){
     const subject=subjects[subjectIndex];
     const box=subject.viewMode==='REAR'?subject.headBox:subject.faceBox;
@@ -440,10 +443,20 @@ function mergeHatsOnOriginal(original, generated, region, brimBoxes=[]) {
       }
       if(weight===0)continue;
       const offset=(y*width+x)*4;
+      if(opacity)opacity[offset/4]=Math.round(opacity[offset/4]*(1-weight)+255*weight);
       for(let c=0;c<3;c++)output[offset+c]=Math.round(output[offset+c]*(1-weight)+generated.data[offset+c]*weight);
     }
   }
-  return mergeProtectedFace(original,{...generated,data:output},region,true);
+  const merged=mergeProtectedFace(original,{...generated,data:output},region,true,opacity);
+  if(opacity){
+    // PNG 使用非预乘 RGB，透明区清空，避免客户端重复混合边缘或带出原图。
+    for(let i=0;i<opacity.length;i++){
+      const offset=i*4;
+      for(let c=0;c<3;c++)merged[offset+c]=opacity[i]?generated.data[offset+c]:0;
+      merged[offset+3]=opacity[i];
+    }
+  }
+  return merged;
 }
 
 module.exports = { fail, parseFacePlan, detectFaceRegion, buildEditPrompt, makeAlignmentPair, verifyEditAlignment, parseAlignmentReview, mergeHatsOnOriginal, faceProtectionBox, mergeProtectedFace, insidePolygon, segmentDistance };
