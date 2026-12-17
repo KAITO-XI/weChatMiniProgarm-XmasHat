@@ -1,33 +1,119 @@
-<view class="container">
-  <view class="header">
-    <text class="title">🎄 一键圣诞帽 🎅</text>
-    <text class="subtitle">上传照片，让 AI 为你戴上圣诞帽</text>
-  </view>
+<view class="container" wx:if="{{!manualOpen}}">
+  <view class="stripes"></view>
 
-  <view class="upload-section">
-    <view class="image-box" bindtap="chooseImage" wx:if="{{!selectedImage}}">
-      <text class="plus-icon">+</text>
-      <text>点击上传图片</text>
+  <view class="frame">
+    <image class="frame-image" wx:if="{{resultImage}}" src="{{resultImage}}" mode="aspectFit" bindtap="previewResult"></image>
+    <image class="frame-image" wx:elif="{{selectedImage}}" src="{{selectedImage}}" mode="aspectFit"></image>
+    <view class="frame-empty" wx:else>
+      <view class="plus"></view>
+      <text class="frame-hint">点击选择相册原图</text>
     </view>
-    <image class="preview-image" src="{{selectedImage}}" mode="aspectFit" wx:else bindtap="chooseImage"></image>
+    <button wx:if="{{!selectedImage && !resultImage}}" class="image-picker-overlay" bindtap="chooseImage" disabled="{{loading}}" aria-label="选择相册原图"></button>
   </view>
+  <button wx:if="{{!resultImage}}" class="album-picker-entry" bindtap="chooseImage" disabled="{{loading}}">使用相册照片</button>
 
-  <view class="input-section">
-    <input class="prompt-input" placeholder="输入额外提示词 (可选)" bindinput="onInputChange" value="{{prompt}}" />
+<button class="btn-main" hover-class="btn-main-hover" wx:if="{{resultImage}}" bindtap="saveImage">保存到相册</button>
+  <button class="btn-main" hover-class="btn-main-hover" wx:else bindtap="generateChristmasHat" loading="{{loading}}" disabled="{{loading || !selectedImage}}">
+    {{loading ? '正在生成中...' : '一键戴上圣诞帽'}}
+  </button>
+
+  <button wx:if="{{selectedImage && !loading}}" class="manual-entry" bindtap="openManualEditor">{{resultImage ? '手动重新调整' : '手动戴帽'}}</button>
+
+  <view class="deco">
+    <view class="btn-restart" wx:if="{{resultImage}}" bindtap="reset">重新开始</view>
+    <image class="deco-text" src="/images/xmas/merry-christmas.png"></image>
+    <image class="deco-dog" src="/images/xmas/dog-head.png"></image>
+    <image class="star star-red-1" src="/images/xmas/star-red-1.png"></image>
+    <image class="star star-red-2" src="/images/xmas/star-red-2.png"></image>
+    <image class="star star-blue-1" src="/images/xmas/star-blue-1.png"></image>
+    <image class="star star-blue-2" src="/images/xmas/star-blue-2.png"></image>
+    <image class="star star-blue-3" src="/images/xmas/star-blue-3.png"></image>
   </view>
-
-  <view class="action-section">
-    <button class="btn-generate" bindtap="generateChristmasHat" loading="{{loading}}" disabled="{{loading || !selectedImage}}">
-      {{loading ? '正在生成中...' : '一键戴上圣诞帽'}}
-    </button>
-  </view>
-
-  <view class="result-section" wx:if="{{resultImage}}">
-    <text class="result-title">生成结果</text>
-    <image class="result-image" src="{{resultImage}}" mode="aspectFit" bindtap="previewResult"></image>
-    <view class="result-actions">
-      <button class="btn-secondary" bindtap="saveImage">保存到相册</button>
-      <button class="btn-secondary" bindtap="reset">重新开始</button>
+  <view wx:if="{{resultPreviewOpen}}" class="result-preview-mask" catchtouchmove="keepResultPreviewOpen" bindtap="closeResultPreview">
+    <button class="result-preview-close" bindtap="closeResultPreview" aria-label="关闭图片预览">关闭</button>
+    <view class="result-preview-content" catchtap="keepResultPreviewOpen">
+      <image class="result-preview-image" src="{{resultImage}}" mode="aspectFit" show-menu-by-longpress="{{true}}" binderror="onResultPreviewError"></image>
+      <text class="result-preview-tip">长按保存至相册</text>
     </view>
+  </view></view>
+
+<view wx:if="{{manualOpen}}" class="manual-page" style="padding-top:{{manualTop}}px;">
+  <button class="manual-back" style="top:{{manualTop - 40}}px;" bindtap="closeManualEditor" disabled="{{manualExporting}}">‹ 返回</button>
+  <view class="manual-heading">手动戴上你的圣诞帽</view>
+  <view class="manual-subheading">已添加 {{manualLayerCount}} 顶 · 点选帽子后拖动、缩放或旋转</view>
+  <view class="manual-photo-frame">
+    <view class="manual-stage">
+      <view class="manual-photo-viewport">
+        <image class="manual-photo" src="{{manualSource}}" mode="aspectFit" bindload="onManualImageLoad" binderror="onManualImageError"></image>
+        <view wx:if="{{manualLayers.length && manualClipReady}}" class="manual-photo-clip" style="{{manualClipStyle}}">
+          <view class="manual-paint-stage" style="{{manualPaintStageStyle}}">
+            <view wx:for="{{manualLayers}}" wx:key="key" class="manual-hat-paint" style="{{item.paintStyle}}"><image class="manual-hat-image" src="{{item.src}}" mode="scaleToFill"></image></view>
+          </view>
+        </view>
+      </view>
+      <view wx:for="{{manualLayers}}" wx:key="key" class="manual-hat" style="{{item.controlStyle}}" data-layer-key="{{item.key}}" data-mode="move" catchtouchstart="startManualGesture" catchtouchmove="moveManualGesture" catchtouchend="endManualGesture" catchtouchcancel="endManualGesture">
+        <block wx:if="{{manualActiveKey === item.key}}"><view class="manual-selection"></view>
+        <view class="manual-corner corner-tl"></view><view class="manual-corner corner-tr"></view><view class="manual-corner corner-bl"></view>
+        <view class="manual-rotation-line"></view>
+        <view class="manual-rotation" data-layer-key="{{item.key}}" data-mode="rotate" catchtouchstart="startManualGesture" catchtouchmove="moveManualGesture" catchtouchend="endManualGesture" catchtouchcancel="endManualGesture">↻</view>
+        <view class="manual-resize" data-layer-key="{{item.key}}" data-mode="scale" catchtouchstart="startManualGesture" catchtouchmove="moveManualGesture" catchtouchend="endManualGesture" catchtouchcancel="endManualGesture">↗</view></block>
+      </view>
+    </view>
+  </view>
+  <view class="manual-toolbar">
+    <button bindtap="addManualHat" disabled="{{manualExporting}}">＋ 加帽</button>
+    <button bindtap="undoManual" disabled="{{!manualCanUndo || manualExporting}}">↶ 撤销</button>
+    <button bindtap="flipManual" disabled="{{!manualHat || manualExporting}}">⇄ 翻转</button>
+    <button bindtap="toggleManualPerspective" class="{{manualPerspectiveOpen ? 'manual-tool-active' : ''}}" disabled="{{!manualHat || manualExporting}}">◇ 角度</button>
+    <button bindtap="deleteManual" disabled="{{!manualHat || manualExporting}}">× 删除</button>
+  </view>
+  <view class="manual-drawer">
+    <view class="manual-grabber" bindtap="openHatDrawer"></view>
+    <scroll-view wx:if="{{manualLayerCount > 1}}" scroll-x class="manual-layer-tabs" show-scrollbar="{{false}}">
+      <button wx:for="{{manualLayers}}" wx:key="key" class="manual-layer-tab {{manualActiveKey === item.key ? 'manual-layer-tab-active' : ''}}" data-layer-key="{{item.key}}" bindtap="selectManualLayer" disabled="{{manualExporting}}">帽子 {{index + 1}}</button>
+    </scroll-view>
+    <view wx:if="{{manualPerspectiveOpen}}" class="manual-perspective">
+      <view class="manual-drawer-heading"><text>贴合头部角度</text><button bindtap="resetManualPerspective" disabled="{{manualExporting}}">重置</button></view>
+      <view class="manual-slider-row"><text>旋转</text><slider min="-180" max="180" value="{{manualAngle}}" data-field="angle" activeColor="#D74632" block-size="18" disabled="{{manualExporting}}" bindtouchstart="beginManualSlider" bindchanging="changeManualSlider" bindchange="endManualSlider"/><text>{{manualAngle}}°</text></view>
+      <view class="manual-slider-row"><text>压扁</text><slider min="35" max="135" value="{{manualSquash}}" data-field="squash" activeColor="#D74632" block-size="18" disabled="{{manualExporting}}" bindtouchstart="beginManualSlider" bindchanging="changeManualSlider" bindchange="endManualSlider"/><text>{{manualSquash}}%</text></view>
+      <view class="manual-slider-row"><text>斜切</text><slider min="-40" max="40" value="{{manualSkew}}" data-field="skew" activeColor="#D74632" block-size="18" disabled="{{manualExporting}}" bindtouchstart="beginManualSlider" bindchanging="changeManualSlider" bindchange="endManualSlider"/><text>{{manualSkew}}°</text></view>
+    </view>
+    <block wx:else>
+      <view class="manual-drawer-heading"><text>圣诞帽抽屉</text><button bindtap="openHatDrawer" disabled="{{manualExporting}}">全部款式 ›</button></view>
+      <scroll-view scroll-x class="manual-quick-scroll" enhanced show-scrollbar="{{false}}">
+        <button wx:for="{{manualQuickHats}}" wx:key="id" class="hat-option {{selectedHatId === item.id ? 'hat-option-selected' : ''}}" data-id="{{item.id}}" bindtap="selectManualHat" disabled="{{manualExporting}}" aria-label="{{item.name}}">
+          <image src="{{item.src}}" mode="aspectFit"></image><text wx:if="{{selectedHatId === item.id}}" class="hat-check">✓</text>
+        </button>
+        <button class="hat-more" bindtap="openHatDrawer">›</button>
+      </scroll-view>
+    </block>
+    <button class="manual-finish" bindtap="finishManual" loading="{{manualExporting}}" disabled="{{manualExporting || !manualHat}}">{{manualExporting ? '正在合成…' : '完成并预览'}}</button>
+  </view>
+  <view wx:if="{{manualDrawerExpanded}}" class="manual-sheet-mask" bindtap="closeHatDrawer" catchtouchmove="keepManualOpen">
+    <view class="manual-sheet" catchtap="keepManualOpen">
+      <view class="manual-grabber" bindtap="closeHatDrawer"></view>
+      <button class="manual-sheet-close" bindtap="closeHatDrawer" aria-label="关闭帽子抽屉">×</button>
+      <view class="manual-sheet-title">挑一顶圣诞帽</view>
+      <view class="manual-sheet-subtitle">点击替换当前帽子，位置和大小可继续调整</view>
+      <scroll-view scroll-x class="hat-category-scroll" show-scrollbar="{{false}}">
+        <button wx:for="{{manualCategories}}" wx:key="*this" class="hat-category {{manualCategory === item ? 'hat-category-active' : ''}}" data-category="{{item}}" bindtap="filterManualHats">{{item}}</button>
+      </scroll-view>
+      <scroll-view scroll-y class="hat-grid-scroll" enhanced show-scrollbar="{{false}}">
+        <view class="hat-grid">
+          <button wx:for="{{manualHats}}" wx:key="id" class="hat-option {{selectedHatId === item.id ? 'hat-option-selected' : ''}}" data-id="{{item.id}}" bindtap="selectManualHat" disabled="{{manualExporting}}" aria-label="{{item.name}}">
+            <image src="{{item.src}}" mode="aspectFit"></image><text wx:if="{{selectedHatId === item.id}}" class="hat-check">✓</text>
+          </button>
+        </view>
+      </scroll-view>
+    </view>
+  </view>
+  <canvas type="2d" id="manual-export" class="manual-export-canvas"></canvas>
+</view>
+<view wx:if="{{contentRejectedOpen}}" class="unavailable-mask" bindtap="closeContentRejected" catchtouchmove="keepManualOpen">
+  <view class="unavailable-dialog" catchtap="keepManualOpen">
+    <view class="unavailable-icon">!</view>
+    <view class="unavailable-title">出于不可抗力，暂时无法生成</view>
+    <view class="unavailable-description"><view>可以重新选择照片，</view><view>也可以手动加一顶圣诞帽。</view></view>
+    <view class="unavailable-actions"><button class="unavailable-reselect" bindtap="reselectRejectedImage">重新选图</button><button class="unavailable-manual" bindtap="manualFromRejected">手动加图</button></view>
   </view>
 </view>

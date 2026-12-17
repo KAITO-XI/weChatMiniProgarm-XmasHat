@@ -1,5 +1,6 @@
 {
   "navigationBarTitleText": "带上圣诞帽",
+  "navigationStyle": "custom",
   "usingComponents": {
     "cloud-tip-modal": "/components/cloudTipModal/index"
   }
